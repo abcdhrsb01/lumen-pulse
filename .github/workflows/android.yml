@@ -16,6 +16,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,17 +46,18 @@ jobs:
         run: bash ./gradlew assembleDebug --stacktrace
 
       - name: Decode release keystore (only when secrets are configured)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.HAS_KEYSTORE == 'true'
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
 
       - name: Build release APK + AAB
         working-directory: android
         env:
-          KEYSTORE_PATH: ${{ secrets.KEYSTORE_BASE64 != '' && format('{0}/release.keystore', runner.temp) || '' }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: bash ./gradlew assembleRelease bundleRelease --stacktrace
+        run: |
+          if [ "$HAS_KEYSTORE" = "true" ]; then export KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"; fi
+          bash ./gradlew assembleRelease bundleRelease --stacktrace
 
       - name: Verify APKs (badging + signature)
         run: |
