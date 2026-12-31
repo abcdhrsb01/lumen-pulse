@@ -1,0 +1,6 @@
+// Top-level build file. Standard Android Gradle Plugin setup;
+// the actual APK/AAB is produced by Gradle (locally or GitHub Actions),
+// never by manual aapt2/d8 assembly.
+plugins {
+    id 'com.android.application' version '8.7.2' apply false
+}
