@@ -3,6 +3,21 @@
 All notable changes to LUMEN PULSE are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions follow [SemVer](https://semver.org/).
 
+## [1.4.0] — 2027-01-01
+
+### Changed
+- New approved launcher and store icon, rebuilt as proper adaptive-icon resources for every Android density
+
+### Fixed
+- Stage-clear panel reliably appears after boss death on every stage, including stages 13 and 17 (watchdog; level-up race closed)
+- Ending Skip now goes to the run summary, credits and menu instead of resuming gameplay
+
+## [1.3.4] — 2027-01-01
+
+### Fixed
+- Android launch on current Samsung / Android 16 devices through a minimal WebView shell and plain fullscreen theme
+- Standard Gradle + GitHub Actions build path for APK/AAB artifacts
+
 ## [1.3.0] — 2026-12-31
 
 ### Added

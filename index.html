@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#04070f">
-<meta name="version" content="1.3.0">
+<meta name="version" content="1.4.0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -4757,7 +4757,7 @@ if(location.search.indexOf('test=1')>=0 && window.__LPX_TEST){
     const R=_t12(); const ok=(n,c)=>R.push((c?'PASS':'FAIL')+' '+n);
     const D=window.__LP11.SIDE_DEFS;
     ok('v13 side ships red triangles',D[0].r===9.75&&D[1].r===8.625&&D.every(d=>d.col==='#ff2d2d'&&d.sides===3));
-    ok('v13 version + ads bridge',window.LUMEN_PULSE_VERSION==='1.3.0'&&typeof window.LumenAds.showRewarded==='function');
+    ok('v13 version + ads bridge',window.LUMEN_PULSE_VERSION==='1.4.0'&&typeof window.LumenAds.showRewarded==='function');
     ok('v12 DPR capped for smoothness',QUAL.dprCap<=1.75);
     const btns=[...document.querySelectorAll('.stage-btn')];
     ok('v12 release stage grid 30',btns.length===30);
@@ -5566,10 +5566,8 @@ if(_t15)window.__LPX_TEST=function(){
      CIN.active&&CIN.waveDone&&$('menu').classList.contains('hidden')&&
      !$('endingOv').classList.contains('show'));
   for(let i=0;i<90;i++)step(1/60); /* >10s */
-  ok('v15 after 10s credits scroll with exact line + joke',
-     !CIN.active&&$('endingOv').classList.contains('show')&&!!$('creditsScroll')&&
-     $('creditsScroll').textContent.includes('A game by HRSB with the help of Muse')&&
-     $('creditsScroll').textContent.includes('…or was it Muse with the help of HRSB?'));
+  ok('v15 after 10s summary shown (v16: summary before credits)',
+     !CIN.active&&$('endingOv').classList.contains('show')&&!!document.querySelector('.end-stats'));
   window.__LP13.finishEnding();
   ok('v15 buttons after credits',!$('endingBtns').classList.contains('hidden'));
   toMenu();
@@ -5577,5 +5575,271 @@ if(_t15)window.__LPX_TEST=function(){
 };
 })();
 </script>
+<!-- ===== LUMEN PULSE v16: stage-clear + ending reliability fixes =====
+     Bug 1 root cause: boss XP could open the level-up overlay synchronously
+     inside killEnemy (gainXp -> openLevelUp, G.state='levelup'); stageClearNow
+     then scheduled the clear panel with a 750ms timeout gated on
+     G.state==='play'. The timeout fired while the player was choosing an
+     upgrade, the panel was never re-shown, unlock was already saved, phase
+     stayed 'inter'/9999 (no spawns) and banked upgrades kept opening.
+     A second stranded path: a boss touching the core was set dead=true
+     directly in updateEnemies, bypassing killEnemy/stageClearNow entirely.
+     Bug 2 root cause: Skip/natural cinematic end left G.state='play' with an
+     empty schedule; once the field cleared, clearWave -> nextWave respawned
+     gameplay behind the credits, and Skip jumped straight to the credits
+     scroll with no summary. Gameplay/touch/feel otherwise untouched. ===== -->
+<script>
+'use strict';
+(function(){
+const X=window.__LPX.X;
+window.LUMEN_PULSE_VERSION='1.4.0';
+try{const v=$('versionLbl');if(v)v.textContent='LUMEN PULSE v1.4.0';}catch(e){}
+
+/* Retry on the stage-clear panel (distinct id: btnRetry is the game-over
+   button; campaign entry snapshot restores the stage-entry loadout). */
+let retryBtn=$('btnClearRetry');
+if(!retryBtn){
+  retryBtn=document.createElement('button');
+  retryBtn.id='btnClearRetry';retryBtn.className='btn';
+  const row=document.querySelector('#clearOv .ov-row');
+  if(row)row.appendChild(retryBtn);
+  retryBtn.addEventListener('click',()=>{sUI();$('clearOv').classList.add('hidden');startRun('stage',DIFF);});
+}
+function retryText(){retryBtn.textContent=LANG==='fa'?'تلاش دوباره':'Retry';}
+retryText();
+
+const W16={bossSeen:false,bossStage:0,lastBoss:null,doneAt:0,doneStage:0,
+  emptySince:0,heldPending:0,heldFor:0,summaryShown:false,endingFrozen:false};
+const finale=()=>X.stageMode&&G.wave%4===0;
+const aliveBoss=()=>enemies.find(e=>e.boss&&!e.dead);
+function holdPending(){
+  if(X.pendingLevels>0){W16.heldPending+=X.pendingLevels;W16.heldFor=X.stage+1;X.pendingLevels=0;}
+}
+function showClearPanel(){
+  const ov=$('clearOv');if(!ov||!ov.classList.contains('hidden'))return;
+  retryText();ov.classList.remove('hidden');
+}
+function freezeField(){
+  G.sched=[];X.ebullets.length=0;
+  for(const e of enemies)if(!e.dead)e.dead=true;
+  G.phase='inter';G.interT=9999;
+}
+/* Skip / natural cinematic end: summary first, then credits (showStats13
+   already chains to credits, then finishEnding buttons), gameplay frozen. */
+function endToSummary(){
+  const CIN=window.__LP15&&window.__LP15.CIN;
+  if(CIN)CIN.active=false;
+  const cinOv=$('cinOv');if(cinOv)cinOv.classList.remove('show');
+  freezeField();holdPending();X.pendingLevels=0;
+  W16.summaryShown=true;W16.endingFrozen=true;
+  const E=window.__LP13;
+  if(E){
+    E.ending.active=true;E.ending.phase='stats';E.ending.waveDone=true;
+    if(CIN&&CIN.stats)E.ending.stats=CIN.stats;
+    const sk=$('btnSkipEnding');if(sk)sk.classList.remove('hidden');
+    E.showStats13();
+  }
+  G.state='ending'; /* frame() only steps 'play': no clearWave/nextWave/upgrades */
+}
+function tick16(){
+  const now=performance.now();
+  const CIN=window.__LP15&&window.__LP15.CIN;
+  const E=window.__LP13,ending=E&&E.ending;
+  const boss=aliveBoss();
+  if(X.stageMode&&boss){
+    W16.bossSeen=true;W16.bossStage=X.stage;
+    W16.lastBoss={x:boss.x,y:boss.y,r:boss.r,id:boss.bossId||X.stage};
+  }
+  /* Boss gone in the finale but stage not done: covers EVERY death path
+     (pulse, weapons, side ships, DoT zones, catalyst, core collision). */
+  if(X.stageMode&&finale()&&W16.bossSeen&&W16.bossStage===X.stage&&!boss&&!X.stageDone
+     &&(G.state==='play'||G.state==='levelup')&&!G.dying&&!(CIN&&CIN.active)){
+    if(X.stage===30){
+      if(window.__LP15&&W16.lastBoss)
+        window.__LP15.startCinematic15(W16.lastBoss.x,W16.lastBoss.y,W16.lastBoss.r);
+    }else if(window.__LP6&&window.__LP6.stageClearNow){
+      window.__LP6.stageClearNow();
+    }
+  }
+  /* Empty-field watchdog: finale, nothing scheduled/alive, still not done. */
+  if(X.stageMode&&finale()&&!X.stageDone&&G.state==='play'&&!G.dying&&X.stage<30){
+    const schedBoss=G.sched.some(s=>String(s.type).indexOf('boss')===0);
+    const alive=enemies.some(e=>!e.dead&&e.type!=='catalyst');
+    if(!schedBoss&&!alive&&!boss){
+      if(!W16.emptySince)W16.emptySince=now;
+      else if(now-W16.emptySince>1500&&window.__LP6&&window.__LP6.stageClearNow)
+        window.__LP6.stageClearNow();
+    }else W16.emptySince=0;
+  }else W16.emptySince=0;
+
+  /* Stage done: stop spawns/upgrades, undo the level-up race, and show the
+     clear panel reliably once back in 'play' (pause/levelup cannot eat it). */
+  if(X.stageMode&&X.stageDone&&X.stage<30){
+    if(W16.doneStage!==X.stage){W16.doneStage=X.stage;W16.doneAt=now;}
+    G.sched=[];
+    if(G.phase!=='inter')G.phase='inter';
+    if(G.interT<9000)G.interT=9999;
+    holdPending(); /* banked upgrades wait for the next stage, not stranded here */
+    if(G.state==='levelup'){
+      const lo=$('levelOv');if(lo)lo.classList.add('hidden');
+      G.state='play';
+    }
+    /* blur/visibility auto-pause at the boss-death moment must not eat the
+       panel either: stage end supersedes pause once the delay has passed */
+    if(G.state==='pause'&&now-W16.doneAt>=750){
+      const po=$('pauseOv');if(po)po.classList.add('hidden');
+      G.state='play';
+    }
+    if(G.state==='play'&&now-W16.doneAt>=750)showClearPanel();
+  }else if(!X.stageDone)W16.doneStage=0;
+
+  /* Ending shown (summary/credits/done): gameplay must never resume. */
+  const endingShown=!!(ending&&$('endingOv')&&$('endingOv').classList.contains('show')
+    &&(ending.phase==='stats'||ending.phase==='credits'||ending.phase==='done'));
+  if(endingShown){
+    if(ending.phase==='credits'&&!W16.summaryShown&&!(CIN&&CIN.active)){
+      endToSummary();return; /* natural end went straight to credits: summary first */
+    }
+    W16.endingFrozen=true;
+    freezeField();holdPending();X.pendingLevels=0;
+    if(G.state==='play'||G.state==='levelup'){
+      const lo=$('levelOv');if(lo)lo.classList.add('hidden');
+      G.state='ending';
+    }
+    if(ending.phase==='done')document.body.classList.remove('cinematic');
+    else{const sk=$('btnSkipEnding');if(sk)sk.classList.remove('hidden');}
+  }
+}
+setInterval(tick16,120); /* runs in levelup/pause too, where frame() does not step */
+
+/* Skip button: summary+credits, not resumed gameplay. Capture phase runs
+   before the v15 target listener that jumped straight to credits. */
+document.addEventListener('click',e=>{
+  const b=e.target.closest&&e.target.closest('#btnSkipCin');
+  if(!b)return;
+  const CIN=window.__LP15&&window.__LP15.CIN;
+  if(CIN&&CIN.active){
+    e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();
+    sUI();endToSummary();
+  }
+},true);
+
+/* Natural cinematic end also goes to the summary; watchdog every step. */
+const _step16=step;
+step=function(dt){
+  const CIN=window.__LP15&&window.__LP15.CIN;
+  if(CIN&&CIN.active&&CIN.t+dt>=10){endToSummary();return;}
+  _step16(dt);
+  tick16();
+};
+const _startRun16=startRun;
+startRun=function(mode,diff){
+  const entering=(mode==='stage')?X.stage:0;
+  _startRun16(mode,diff);
+  W16.bossSeen=false;W16.bossStage=0;W16.doneStage=0;W16.emptySince=0;
+  W16.summaryShown=false;W16.endingFrozen=false;
+  document.body.classList.remove('cinematic');
+  const eo=$('endingOv');if(eo)eo.classList.remove('show');
+  if(window.__LP13){window.__LP13.ending.active=false;window.__LP13.ending.phase='';}
+  if(mode==='stage'&&W16.heldPending>0){
+    if(entering===W16.heldFor){X.pendingLevels+=W16.heldPending;X.lastChoiceT=X.time;}
+    W16.heldPending=0;W16.heldFor=0;
+  }
+};
+const _toMenu16=toMenu;
+toMenu=function(){
+  W16.summaryShown=false;W16.endingFrozen=false;
+  document.body.classList.remove('cinematic');
+  const eo=$('endingOv');if(eo)eo.classList.remove('show');
+  if(window.__LP13){window.__LP13.ending.active=false;window.__LP13.ending.phase='';}
+  _toMenu16();
+};
+window.__LP16={tick:tick16,state:W16,endToSummary,showClearPanel,version:'1.4.0'};
+
+/* ---------- v16 internal tests ---------- */
+if(location.search.indexOf('test=1')>=0&&window.__LPX_TEST){
+  const _t16=window.__LPX_TEST;
+  window.__LPX_TEST=function(){
+    const R=_t16();const ok=(n,c)=>R.push((c?'PASS':'FAIL')+' '+n);
+    const noTut=()=>{if(window.__LP5&&window.__LP5.TUT.active)window.__LP5.finishTutorial();if(G.state==='pause')resumeGame();};
+    const bossKillRace=(stage)=>{
+      X.stage=stage;startRun('stage','standard');noTut();
+      G.wave=stage*4;buildWave(G.wave);
+      const boss=spawnEnemy('boss'+stage,false,CORE.x,CORE.y-240*U,true);
+      X.pendingLevels=1;X.lastChoiceT=-1000; /* choice ready: boss XP opens level-up */
+      killEnemy(boss,'weapon',null);
+      const raced=(G.state==='levelup');
+      tick16(); /* watchdog closes level-up race */
+      W16.doneAt-=1000;tick16();
+      return{raced,boss};
+    };
+    /* stages 13 + 17: the exact reported failure */
+    for(const st of[13,17]){
+      const{raced}=bossKillRace(st);
+      ok('v16 stage'+st+' boss XP level-up race reproduced+closed',raced&&G.state==='play');
+      ok('v16 stage'+st+' clear panel shown, Next '+(st+1)+' + Retry + Menu',
+        !$('clearOv').classList.contains('hidden')&&
+        $('btnNextStage').textContent.includes(String(st+1))&&
+        !!$('btnClearRetry')&&$('btnClearRetry').textContent.length>1&&
+        $('btnClearMenu').textContent.length>1);
+      ok('v16 stage'+st+' spawns/upgrades stopped, unlock saved',
+        G.sched.length===0&&X.pendingLevels===0&&
+        (parseInt(LSget('stageUnlock')||'1',10)||1)>=st+1);
+      $('btnNextStage').click();noTut();
+      ok('v16 stage'+st+' Next starts stage '+(st+1),X.stage===st+1&&X.stageMode&&G.state==='play');
+    }
+    /* spot-check 1 + 5, plus collision-death path (dead=true, no killEnemy) */
+    for(const st of[1,5]){
+      bossKillRace(st);
+      ok('v16 stage'+st+' clear panel + Next '+(st+1),
+        !$('clearOv').classList.contains('hidden')&&$('btnNextStage').textContent.includes(String(st+1)));
+      $('btnClearMenu').click();
+      ok('v16 stage'+st+' Menu returns to menu',G.state==='menu'&&!$('menu').classList.contains('hidden'));
+    }
+    X.stage=17;startRun('stage','standard');noTut();
+    G.wave=68;buildWave(68);
+    const cb=spawnEnemy('boss17',false,CORE.x,CORE.y-240*U,true);
+    tick16();cb.dead=true; /* core-collision path */
+    tick16();W16.doneAt-=1000;tick16();
+    ok('v16 boss collision-death still clears stage 17',
+      X.stageDone&&!$('clearOv').classList.contains('hidden'));
+    $('btnClearRetry').click();noTut();
+    ok('v16 Retry restarts stage 17',X.stage===17&&X.stageMode&&G.state==='play'&&!X.stageDone);
+    /* final boss + Skip -> summary -> credits/buttons -> menu, no gameplay */
+    X.stage=30;startRun('stage','standard');noTut();
+    const fb=spawnEnemy('boss30',false,CORE.x,CORE.y-240*U,true);
+    killEnemy(fb,'weapon',null);
+    ok('v16 final boss death starts cinematic',window.__LP15.CIN.active);
+    $('btnSkipCin').click();
+    ok('v16 Skip goes to summary, gameplay frozen',
+      !window.__LP15.CIN.active&&$('endingOv').classList.contains('show')&&
+      !!document.querySelector('.end-stats')&&G.state==='ending'&&
+      G.sched.length===0&&!enemies.some(e=>!e.dead));
+    tick16();
+    ok('v16 no next wave after Skip',G.sched.length===0&&G.state==='ending'&&X.pendingLevels===0);
+    $('btnSkipEnding').click(); /* summary/credits skip -> final buttons */
+    ok('v16 credits line + joke + buttons after Skip',
+      $('endingBody').textContent.includes('A game by HRSB with the help of Muse')&&
+      $('endingBody').textContent.includes('…or was it Muse with the help of HRSB?')&&
+      !$('endingBtns').classList.contains('hidden'));
+    $('btnEndMenu').click();
+    ok('v16 ending Menu returns to main menu',
+      G.state==='menu'&&!$('menu').classList.contains('hidden')&&
+      !$('endingOv').classList.contains('show'));
+    /* natural cinematic end -> summary too */
+    X.stage=30;startRun('stage','standard');noTut();
+    const fb2=spawnEnemy('boss30',false,CORE.x,CORE.y-240*U,true);
+    killEnemy(fb2,'weapon',null);
+    window.__LP15.CIN.t=9.99;step(1/60);
+    ok('v16 natural cinematic end goes to summary, frozen',
+      !window.__LP15.CIN.active&&!!document.querySelector('.end-stats')&&G.state==='ending');
+    window.__LP13.finishEnding();toMenu();
+    ok('v16 version 1.4.0',window.LUMEN_PULSE_VERSION==='1.4.0');
+    return R;
+  };
+}
+})();
+</script>
 </body>
+
 </html>
